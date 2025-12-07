@@ -2,3 +2,4 @@ __pycache__
 .env
 product_listings*
 *.txt
+client_secret.json
