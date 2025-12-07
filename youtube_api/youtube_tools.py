@@ -5,7 +5,7 @@ import time
 from googleapiclient.discovery import Resource
 from pydantic import BaseModel, Field
 from youtube_transcript_api import YouTubeTranscriptApi
-from tools.google.google_apis import setup_logger, create_service
+from youtube_api.google_apis import setup_logger, create_service
 
 logger = setup_logger('YouTubeTool')
 
@@ -84,7 +84,7 @@ def extract_video_id(input_str: str) -> str | None:
     match = url_pattern.match(input_str)
 
     if match:
-        return match.group(1)
+        return match.group(2)  # Group 2 contains the video ID
 
     id_pattern = re.compile(r'^[a-zA-Z0-9_-]{11}$')
     if id_pattern.match(input_str):
@@ -150,7 +150,7 @@ class YouTubeTool:
             self.client_secret,
             self.API_NAME,
             self.API_VERSION,
-            self.SCOPES
+            *self.SCOPES  # Unpack the list to pass as separate arguments
         )
         logger.debug(f"YouTube service created: {self.service is not None}")
         print('service', self.service)
@@ -493,17 +493,17 @@ class YouTubeTool:
                 logger.debug("No more pages available")
                 break
 
-            logger.info(
-                f"Video search completed. Found {total_results} total results, "
-                f"returning {len(lst)} videos"
-            )
+        logger.info(
+            f"Video search completed. Found {total_results} total results, "
+            f"returning {len(lst)} videos"
+        )
 
-            return VideoResults(
-                total_results=total_results,
-                videos=lst
-            ).model_dump_json()
-        
-        def get_video_info(self, video_ids: str, max_results: int = 50) -> VideoResults:
+        return VideoResults(
+            total_results=total_results,
+            videos=lst
+        ).model_dump_json()
+
+    def get_video_info(self, video_ids: str, max_results: int = 50) -> VideoResults:
         """
         Retrieves detailed information about YouTube videos based on the provided video IDs in a comma-separated string.
 
@@ -586,103 +586,103 @@ class YouTubeTool:
             videos=lst,
         ).model_dump_json()
 
-        def get_channel_videos(self, channel_id: str, max_results: int = 10) -> VideoResults:
-            """
-            Return videos uploaded by a YouTube channel based on the provided channel ID.
+    def get_channel_videos(self, channel_id: str, max_results: int = 10) -> VideoResults:
+        """
+        Return videos uploaded by a YouTube channel based on the provided channel ID.
 
-            Args:
-                channel_id (str): The ID of the YouTube channel.
-                max_results (int): The maximum number of results to return. Default is 50.
+        Args:
+            channel_id (str): The ID of the YouTube channel.
+            max_results (int): The maximum number of results to return. Default is 50.
 
-            Returns:
-                VideoResults: A list of videos uploaded by the channel
-            """
+        Returns:
+            VideoResults: A list of videos uploaded by the channel
+        """
 
-            logger.info(f"Getting videos for channel_id: {channel_id}, max_results: {max_results}")
+        logger.info(f"Getting videos for channel_id: {channel_id}, max_results: {max_results}")
 
-            lst = []
-            total_results = 0
-            next_page_token = None
+        lst = []
+        total_results = 0
+        next_page_token = None
 
-            while len(lst) < max_results:
-                logger.debug(f"Retrieving uploads playlist ID for channel: {channel_id}")
-                request = self.service.channels().list(
-                    part='contentDetails',
-                    id=channel_id
+        while len(lst) < max_results:
+            logger.debug(f"Retrieving uploads playlist ID for channel: {channel_id}")
+            request = self.service.channels().list(
+                part='contentDetails',
+                id=channel_id
+            )
+            response = request.execute()
+            logger.debug(f"Channel details response received with {len(response.get('items', []))} items")
+
+            uploads_playlist_id = response['items'][0]['contentDetails']['relatedPlaylists'].get('uploads')
+            logger.debug(f"Found uploads playlist ID: {uploads_playlist_id}")
+
+            current_max = min(50, max_results - len(lst))
+            logger.debug(f"Fetching next {current_max} playlist items, current count: {len(lst)}")
+
+            playlist_request = self.service.playlistItems().list(
+                part='snippet',
+                playlistId=uploads_playlist_id,
+                maxResults=current_max,
+                pageToken=next_page_token
+            )
+            playlist_response = playlist_request.execute()
+
+            time.sleep(1)  # Rate limit to avoid hitting API limits
+
+            logger.debug(f"Playlist items response received with {len(playlist_response.get('items', []))} items")
+
+            for item in playlist_response['items']:
+                snippet = item['snippet']
+
+                video_info = VideoInfo(
+                    channel_id=snippet['channelId'],
+                    channel_title=snippet['channelTitle'],
+                    video_id=snippet['resourceId']['videoId'],
+                    video_title=snippet['title'],
+                    description=snippet.get('description', ''),
+                    published_at=snippet['publishedAt']
                 )
-                response = request.execute()
-                logger.debug(f"Channel details response received with {len(response.get('items', []))} items")
+                lst.append(video_info)
 
-                uploads_playlist_id = response['items'][0]['contentDetails']['relatedPlaylists'].get('uploads')
-                logger.debug(f"Found uploads playlist ID: {uploads_playlist_id}")
+            total_results = playlist_response['pageInfo']['totalResults']
+            next_page_token = playlist_response.get('nextPageToken')
 
-                current_max = min(50, max_results - len(lst))
-                logger.debug(f"Fetching next {current_max} playlist items, current count: {len(lst)}")
+            logger.debug(f"Retrieved {len(playlist_response.get('items', []))} video items, next_page_token: {next_page_token}")
 
-                playlist_request = self.service.playlistItems().list(
-                    part='snippet',
-                    playlistId=uploads_playlist_id,
-                    maxResults=current_max,
-                    pageToken=next_page_token
-                )
-                playlist_response = playlist_request.execute()
+            if not next_page_token:
+                logger.debug("No more pages available")
+                break
 
-                time.sleep(1)  # Rate limit to avoid hitting API limits
+        logger.info(f"Channel videos retrieval completed. Found {total_results} total videos, returning {len(lst)} videos")
 
-                logger.debug(f"Playlist items response received with {len(playlist_response.get('items', []))} items")
+        return VideoResults(
+            total_results=total_results,
+            videos=lst
+        ).model_dump_json()
 
-                for item in playlist_response['items']:
-                    snippet = item['snippet']
+    def construct_hyperlink(self, id: str, type: str) -> str:
+        """
+        Construct a hyperlink based on the provided ID and type.
 
-                    video_info = VideoInfo(
-                        channel_id=snippet['channelId'],
-                        channel_title=snippet['channelTitle'],
-                        video_id=snippet['resourceId']['videoId'],
-                        video_title=snippet['title'],
-                        description=snippet.get('description', ''),
-                        published_at=snippet['publishedAt']
-                    )
-                    lst.append(video_info)
+        Args:
+            id (str): The ID of the YouTube resource.
+            type (str): The type of the YouTube resource. Options include 'channel', 'playlist', and 'video'.
 
-                total_results = playlist_response['pageInfo']['totalResults']
-                next_page_token = playlist_response.get('nextPageToken')
+        Returns:
+            str: The hyperlink to the YouTube resource.
+        """
 
-                logger.debug(f"Retrieved {len(playlist_response.get('items', []))} video items, next_page_token: {next_page_token}")
+        logger.debug(f"Constructing hyperlink for {type} with id: {id}")
 
-                if not next_page_token:
-                    logger.debug("No more pages available")
-                    break
+        if type == 'channel':
+            link = f'https://www.youtube.com/channel/{id}'
+        elif type == 'playlist':
+            link = f'https://www.youtube.com/playlist?list={id}'
+        elif type == 'video':
+            link = f'https://www.youtube.com/watch?v={id}'
+        else:
+            logger.warning(f"Unknown resource type: {type}")
+            link = ''
 
-            logger.info(f"Channel videos retrieval completed. Found {total_results} total videos, returning {len(lst)} videos")
-
-            return VideoResults(
-                total_results=total_results,
-                videos=lst
-            ).model_dump_json()
-
-        def construct_hyperlink(self, id: str, type: str) -> str:
-            """
-            Construct a hyperlink based on the provided ID and type.
-
-            Args:
-                id (str): The ID of the YouTube resource.
-                type (str): The type of the YouTube resource. Options include 'channel', 'playlist', and 'video'.
-
-            Returns:
-                str: The hyperlink to the YouTube resource.
-            """
-
-            logger.debug(f"Constructing hyperlink for {type} with id: {id}")
-
-            if type == 'channel':
-                link = f'https://www.youtube.com/channel/{id}'
-            elif type == 'playlist':
-                link = f'https://www.youtube.com/playlist?list={id}'
-            elif type == 'video':
-                link = f'https://www.youtube.com/watch?v={id}'
-            else:
-                logger.warning(f"Unknown resource type: {type}")
-                link = ''
-
-            logger.debug(f"Constructed hyperlink: {link}")
-            return link
+        logger.debug(f"Constructed hyperlink: {link}")
+        return link

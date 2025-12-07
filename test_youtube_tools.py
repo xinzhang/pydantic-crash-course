@@ -5,9 +5,9 @@ from rich import print
 from rich.prompt import Prompt
 from pydantic_ai import Agent, Tool
 from pydantic_ai.models.openai import OpenAIModel, OpenAIModelSettings
-from tools.google import YouTubeTool, download_transcript
+from youtube_api import YouTubeTool, download_transcript
 
-youtube_tool = YouTubeTool('client-secret.json')
+youtube_tool = YouTubeTool('client_secret.json')
 
 def time_delay(duration: int):
     """
@@ -52,7 +52,6 @@ def youtube_agent_setup():
             Tool(youtube_tool.search_playlist, max_retries=3),
             Tool(youtube_tool.search_videos, max_retries=3),
             Tool(youtube_tool.get_video_info, max_retries=3),
-            Tool(youtube_tool.get_channel_info, max_retries=3),
             Tool(youtube_tool.get_channel_videos, max_retries=3),
             Tool(youtube_tool.construct_hyperlink, max_retries=3),
             Tool(time_delay, max_retries=1),
@@ -94,3 +93,4 @@ def main():
         except Exception as e:
             print(f"An error occurred: {str(e)}")
 
+main()
